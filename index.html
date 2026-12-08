@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RoverClientApp</title>
+<style>
+  body { color-scheme: dark; background: #15191f; color: #f1f4f8; margin: 0; font: 16px system-ui, sans-serif; }
+  main { max-width: 1440px; margin: 1rem auto; padding: 0 1rem; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-bottom: 1rem; }
+  h1 { font-size: 1.5rem; margin: 0; }
+  #status { margin: 0; }
+  .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 15rem; gap: 1rem; align-items: start; }
+  .camera-panel { grid-column: 2; grid-row: 1; min-width: 0; }
+  video {
+    grid-column: 1;
+    grid-row: 1;
+    display: block;
+    width: 100%;
+    max-width: max(25rem, calc((100dvh - 6rem) * 16 / 9));
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+    background: #08090b;
+    justify-self: end;
+  }
+  #capture-preview { display: block; max-width: 100%; max-height: 32rem; margin-top: 1rem; }
+  fieldset { min-inline-size: 0; margin: 0; }
+  .camera-actions { display: grid; gap: .5rem; }
+  #camera-status { margin: .75rem 0 0; overflow-wrap: anywhere; }
+  #camera-status:empty { margin: 0; }
+  button { font: inherit; padding: .5rem .9rem; }
+  @media (max-width: 720px) {
+    .workspace { grid-template-columns: minmax(0, 1fr); }
+    .camera-panel, video { grid-column: auto; grid-row: auto; }
+    video { max-width: none; }
+    .camera-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+</style>
+<main>
+  <header>
+    <h1>RoverClientApp</h1>
+    <button id="connect" type="button">Connect</button>
+    <button id="play" type="button" hidden>Play stream</button>
+    <p id="status" role="status">Ready to connect.</p>
+  </header>
+  <div class="workspace">
+    <div class="camera-panel">
+      <fieldset id="camera-controls">
+        <legend>Pi camera controls</legend>
+        <div class="camera-actions">
+          <button type="button" data-command="capture">Capture photo</button>
+          <button type="button" data-command="focus">Focus</button>
+          <button type="button" data-command="record/start">Start recording</button>
+          <button type="button" data-command="record/stop">Stop recording</button>
+        </div>
+        <p id="camera-status" role="status"></p>
+      </fieldset>
+    </div>
+    <video autoplay playsinline controls aria-label="Live camera stream"></video>
+  </div>
+  <section id="latest-capture" hidden>
+    <h2>Latest capture</h2>
+    <a id="capture-download" download>Download photo</a>
+    <div id="capture-preview-container" hidden>
+      <img id="capture-preview" alt="Latest captured photo">
+    </div>
+  </section>
+</main>
+<script>
+  const connectionStatus = document.querySelector('#status');
+  const button = document.querySelector('#connect');
+  const playButton = document.querySelector('#play');
+  const video = document.querySelector('video');
+  let peer;
+
+  function gatherIce(connection) {
+    if (connection.iceGatheringState === 'complete') return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('ICE gathering timed out.')), 5000);
+      connection.onicegatheringstatechange = () => {
+        if (connection.iceGatheringState === 'complete') {
+          clearTimeout(timeout);
+          connection.onicegatheringstatechange = null;
+          resolve();
+        }
+      };
+    });
+  }
+
+  function playStream(stream) {
+    video.play().catch(error => {
+      if (error.name === 'NotAllowedError' && video.srcObject === stream) {
+        playButton.hidden = false;
+      }
+    });
+  }
+
+  playButton.onclick = () => playStream(video.srcObject);
+  video.addEventListener('playing', () => { playButton.hidden = true; });
+
+  async function requestStream() {
+    const connection = new RTCPeerConnection({ iceServers: [] });
+    peer = connection;
+    const stream = new MediaStream();
+    connection.addTransceiver('video', { direction: 'recvonly' });
+    connection.addTransceiver('audio', { direction: 'recvonly' });
+    connection.ontrack = ({ track }) => {
+      stream.addTrack(track);
+      if (video.srcObject !== stream) {
+        video.srcObject = stream;
+        playStream(stream);
+      }
+    };
+    connection.onconnectionstatechange = () => {
+      const state = connection.connectionState;
+      if (state === 'connected') connectionStatus.textContent = 'Connected';
+      if (['failed', 'disconnected', 'closed'].includes(state)) {
+        connectionStatus.textContent = 'Connection lost. Try reconnecting.';
+      }
+    };
+    await connection.setLocalDescription(await connection.createOffer());
+    await gatherIce(connection);
+    return fetch('/offer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/sdp' },
+      body: connection.localDescription.sdp
+    });
+  }
+
+  function closePeer() {
+    if (!peer) return;
+    peer.ontrack = null;
+    peer.onconnectionstatechange = null;
+    peer.close();
+    peer = null;
+  }
+
+  button.onclick = async () => {
+    closePeer();
+    video.srcObject = null;
+    playButton.hidden = true;
+    button.disabled = true;
+    connectionStatus.textContent = 'Connecting…';
+    try {
+      const response = await requestStream();
+      if (!response.ok) throw new Error(await response.text());
+      await peer.setRemoteDescription({ type: 'answer', sdp: await response.text() });
+    } catch (error) {
+      closePeer();
+      connectionStatus.textContent = error.message;
+    } finally {
+      button.textContent = 'Reconnect';
+      button.disabled = false;
+    }
+  };
+
+  const cameraControls = document.querySelector('#camera-controls');
+  const cameraStatus = document.querySelector('#camera-status');
+  const latestCapture = document.querySelector('#latest-capture');
+  const captureDownload = document.querySelector('#capture-download');
+  const capturePreviewContainer = document.querySelector('#capture-preview-container');
+  const capturePreview = document.querySelector('#capture-preview');
+
+  for (const command of cameraControls.querySelectorAll('button')) {
+    command.onclick = async () => {
+      const label = command.textContent;
+      cameraControls.disabled = true;
+      cameraStatus.textContent = `Sending “${label}”…`;
+      try {
+        const response = await fetch(`/camera/${command.dataset.command}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}'
+        });
+        if (!response.ok) throw new Error(await response.text());
+        if (command.dataset.command === 'capture') {
+          const photo = await response.json();
+          captureDownload.href = photo.url;
+          captureDownload.download = photo.filename;
+          capturePreviewContainer.hidden = !photo.preview;
+          if (photo.preview) {
+            capturePreview.src = photo.url;
+          } else {
+            capturePreview.removeAttribute('src');
+          }
+          latestCapture.hidden = false;
+          cameraStatus.textContent = `Saved captures/${photo.filename}.`;
+          return;
+        }
+        cameraStatus.textContent = response.status === 202
+          ? `RoverVision accepted “${label}” for processing.`
+          : `RoverVision confirmed “${label}”.`;
+      } catch (error) {
+        cameraStatus.textContent = `${label}: ${error.message}`;
+      } finally {
+        cameraControls.disabled = false;
+      }
+    };
+  }
+
+  window.addEventListener('pagehide', closePeer);
+</script>
+</html>
