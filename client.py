@@ -15,6 +15,7 @@ from uuid import uuid4
 
 MAX_SDP_BYTES = 32 * 1024
 LOCAL_PORT = 8090
+DEFAULT_MEDIA_ADDRESS = "192.168.68.68:8081"
 CAPTURE_DIRECTORY = Path(__file__).resolve().parent / "captures"
 PHOTO_EXTENSIONS = {"image/jpeg": ".jpg", "image/x-nikon-nef": ".nef"}
 CAPTURE_PATH = re.compile(r"/captures/(photo-[0-9a-f]{32}\.(jpg|nef))")
@@ -208,8 +209,9 @@ def endpoint_address(value):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("media", type=endpoint_address, metavar="MEDIA_HOST[:PORT]",
-                        help="processed WebRTC media endpoint")
+    parser.add_argument("media", nargs="?", default=DEFAULT_MEDIA_ADDRESS,
+                        type=endpoint_address, metavar="MEDIA_HOST[:PORT]",
+                        help="processed WebRTC media endpoint (default: %(default)s)")
     parser.add_argument("--pi", required=True, type=endpoint_address, metavar="PI_HOST[:PORT]",
                         help="RoverVision camera control endpoint")
     args = parser.parse_args()

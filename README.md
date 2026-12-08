@@ -6,11 +6,12 @@ two connections are independent. The client requires Python 3 and a WebRTC
 browser.
 
 ```sh
-python3 client.py receiver.lan:8080 --pi rover-pi.lan:8080
+python3 client.py --pi 192.168.68.61:8080
 ```
 
-Replace both addresses with your LAN hostnames or IP addresses. Either port
-defaults to 8080. Open http://127.0.0.1:8090 and select **Connect** to start the
+The processed WebRTC receiver defaults to `192.168.68.68:8081`. Pass a
+receiver address before `--pi` to override it. Explicit addresses without a
+port use 8080. Open http://127.0.0.1:8090 and select **Connect** to start the
 stream. Select **Play stream** if the browser blocks autoplay. The **Pi camera
 controls** are available independently of playback.
 
